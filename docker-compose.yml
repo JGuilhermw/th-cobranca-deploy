@@ -48,6 +48,7 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_SENHA: ${ADMIN_SENHA}
       USUARIOS_DESATIVAR: ${USUARIOS_DESATIVAR:-}
+      SENHAS_INICIAIS: ${SENHAS_INICIAIS:-}
       CORS_ORIGINS: https://${SITE_HOST},https://${HOST_ANTIGO:-${SITE_HOST}},https://localhost,capacitor://localhost
       TRUST_PROXY: '1'
       WORKER_JUNTO: 'false'
