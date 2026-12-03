@@ -1,0 +1,99 @@
+# TH Cobrança na VPS (Docker Manager da Hostinger). Os segredos vêm do "environment" do projeto:
+#   SITE_HOST, DB_SENHA, JWT_SECRET, ADMIN_EMAIL, ADMIN_SENHA (e, se precisar, USUARIOS_DESATIVAR)
+#   HOST_ANTIGO (opcional): outro endereço que continua valendo (ex.: srv…hstgr.cloud)
+# As imagens são montadas direto do GitHub (branch main).
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cobranca
+      POSTGRES_PASSWORD: ${DB_SENHA}
+      POSTGRES_DB: cobranca
+      TZ: America/Sao_Paulo
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U cobranca -d cobranca']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: https://${GITHUB_TOKEN:+${GITHUB_TOKEN}@}github.com/DiazzOs/Sist_Cobran-a.git#main:api
+    image: thcobranca-api:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Pronta = migrações feitas e respondendo (o worker só liga depois disso).
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3333/saude').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    environment: &env-api
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '3333'
+      TZ: America/Sao_Paulo
+      DATABASE_URL: postgresql://cobranca:${DB_SENHA}@db:5432/cobranca
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_SENHA: ${ADMIN_SENHA}
+      USUARIOS_DESATIVAR: ${USUARIOS_DESATIVAR:-}
+      CORS_ORIGINS: https://${SITE_HOST},https://${HOST_ANTIGO:-${SITE_HOST}},https://localhost,capacitor://localhost
+      TRUST_PROXY: '1'
+      WORKER_JUNTO: 'false'
+      WHATSAPP_SESSAO_DIR: /data/whatsapp
+      # Planilha por e-mail (Gmail + senha de app). Os remetentes ficam em Configurações.
+      IMAP_ATIVO: ${IMAP_ATIVO:-false}
+      IMAP_USUARIO: ${IMAP_USUARIO:-}
+      IMAP_SENHA: ${IMAP_SENHA:-}
+      IMAP_CAIXAS: ${IMAP_CAIXAS:-}
+      IMAP_PASTA: ${IMAP_PASTA:-Cobranca/Planilhas}
+      IMAP_REMETENTE: ${IMAP_REMETENTE:-}
+
+  # Agendador + robô do WhatsApp (sempre ligado). Espera a API, que roda as migrações.
+  worker:
+    image: thcobranca-api:latest
+    restart: unless-stopped
+    command: ['node', 'dist/worker.js']
+    depends_on:
+      api:
+        condition: service_healthy
+    environment: *env-api
+    volumes:
+      - whatsapp:/data/whatsapp
+
+  web:
+    build:
+      context: https://${GITHUB_TOKEN:+${GITHUB_TOKEN}@}github.com/DiazzOs/Sist_Cobran-a.git#main:web
+      args:
+        VITE_API_URL: https://${SITE_HOST}/api
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SITE_HOST: ${SITE_HOST}
+      # ", outro.host" (com vírgula na frente) ou vazio
+      OUTROS_HOSTS: ${HOST_ANTIGO:+, ${HOST_ANTIGO}}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db:
+  whatsapp:
+  caddy_data:
+  caddy_config:
